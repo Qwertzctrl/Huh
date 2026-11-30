@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <!-- Настройка viewport для блокировки зума и учета вырезов экрана iPad -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- Мета-теги для iOS PWA (полноэкранный режим без интерфейса Safari) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="App">
+    
+    <title>Редактор точек</title>
+
+    <script>
+        // Генерация PWA-манифеста на лету, чтобы не создавать отдельный JSON-файл
+        const manifest = {
+            "name": "iPad Fullscreen App",
+            "short_name": "App",
+            "start_url": ".",
+            "display": "fullscreen",
+            "background_color": "#000000",
+            "theme_color": "#000000"
+        };
+        const stringManifest = JSON.stringify(manifest);
+        const blob = new Blob([stringManifest], {type: 'application/json'});
+        const manifestURL = URL.createObjectURL(blob);
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = manifestURL;
+        document.head.appendChild(link);
+    </script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-touch-callout: none; /* Отключаем системное меню при долгом тапе на iOS */
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background-color: #000;
+            /* Отключаем стандартные жесты браузера (свайп назад, обновление страницы) */
+            touch-action: none; 
+        }
+
+        /* Картинка на весь экран */
+        #bg-image {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: fill; /* Растягивает строго по экрану iPad */
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Сплошные белые круги */
+        .circle {
+            position: absolute;
+            background-color: #ffffff;
+            border-radius: 50%;
+            transform: translate(-50%, -50%); /* Координаты привязаны к центру круга */
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            font-weight: bold;
+            font-size: 16px;
+            color: #000000;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+            touch-action: none;
+        }
+
+        /* Активный круг при касании */
+        .circle.active {
+            box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.8), 0 6px 16px rgba(0, 0, 0, 0.5);
+            z-index: 20;
+        }
+
+        /* Удобная ручка для изменения размера пальцем */
+        .resize-handle {
+            position: absolute;
+            bottom: -6px;
+            right: -6px;
+            width: 30px;
+            height: 30px;
+            background-color: #007AFF;
+            border: 3px solid #ffffff;
+            border-radius: 50%;
+            z-index: 15;
+            touch-action: none;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+        }
+
+        /* Плавающая панель с координатами */
+        #hud {
+            position: fixed;
+            top: env(safe-area-inset-top, 15px);
+            left: 15px;
+            background: rgba(20, 20, 20, 0.85);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            color: #fff;
+            padding: 12px 16px;
+            border-radius: 14px;
+            z-index: 100;
+            font-family: -apple-system, BlinkMacSystemFont, monospace;
+            font-size: 12px;
+            max-width: 320px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.15);
+            transition: opacity 0.3s;
+        }
+
+        #hud.minimized #hud-content {
+            display: none;
+        }
+
+        .hud-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            margin-bottom: 8px;
+        }
+
+        #hud.minimized .hud-header {
+            margin-bottom: 0;
+        }
+
+        .hud-title {
+            font-weight: bold;
+            font-size: 13px;
+            font-family: -apple-system, sans-serif;
+        }
+
+        button {
+            background: #007AFF;
+            color: white;
+            border: none;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: -apple-system, sans-serif;
+        }
+
+        button:active {
+            opacity: 0.7;
+        }
+
+        .btn-toggle {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 4px 10px;
+            font-size: 12px;
+        }
+
+        #coords-output {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 8px;
+            border-radius: 8px;
+            max-height: 180px;
+            overflow-y: auto;
+            white-space: pre;
+            margin-bottom: 10px;
+            line-height: 1.4;
+            color: #00ff88;
+        }
+
+        .hint {
+            font-family: -apple-system, sans-serif;
+            font-size: 11px;
+            color: #aaa;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Фоновое изображение -->
+    <img id="bg-image" src="GG.PNG" alt="GG">
+
+    <!-- Панель управления и вывода координат -->
+    <div id="hud">
+        <div class="hud-header">
+            <span class="hud-title">Координаты (10 кругов)</span>
+            <button class="btn-toggle" id="toggle-hud">Скрыть</button>
+        </div>
+        <div id="hud-content">
+            <div class="hint">Тяните круг для перемещения. Синяя точка или щипок двумя пальцами — размер.</div>
+            <div id="coords-output"></div>
+            <button id="copy-btn" style="width: 100%;">Скопировать координаты</button>
+        </div>
+    </div>
+
+    <script>
+        const TOTAL_CIRCLES = 10;
+        const circlesData = [];
+        const outputEl = document.getElementById('coords-output');
+        const copyBtn = document.getElementById('copy-btn');
+        const hud = document.getElementById('hud');
+        const toggleHudBtn = document.getElementById('toggle-hud');
+
+        // Сворачивание панели, если она закрывает нужную область на экране
+        toggleHudBtn.addEventListener('click', () => {
+            hud.classList.toggle('minimized');
+            toggleHudBtn.textContent = hud.classList.contains('minimized') ? 'Показать' : 'Скрыть';
+        });
+
+        // Координаты хранятся в процентах (x, y) от размера экрана и диаметр в пикселях (size)
+        // Это гарантирует идеальное попадание в пиксели на вашем iPad
+        function initCircles() {
+            for (let i = 0; i < TOTAL_CIRCLES; i++) {
+                // Расставляем круги аккуратно в два ряда по центру при старте
+                const col = i % 5;
+                const row = Math.floor(i / 5);
+                const startX = 20 + col * 15; // в %
+                const startY = 40 + row * 20; // в %
+                const startSize = 70; // в px
+
+                const data = {
+                    id: i + 1,
+                    x: startX,
+                    y: startY,
+                    size: startSize
+                };
+                circlesData.push(data);
+                createCircleElement(data);
+            }
+            updateOutput();
+        }
+
+        function createCircleElement(data) {
+            const el = document.createElement('div');
+            el.className = 'circle';
+            el.textContent = data.id;
+            
+            const handle = document.createElement('div');
+            handle.className = 'resize-handle';
+            el.appendChild(handle);
+
+            document.body.appendChild(el);
+            data.el = el;
+
+            applyStyles(data);
+            attachTouchEvents(el, handle, data);
+        }
+
+        function applyStyles(data) {
+            data.el.style.left = `${data.x}%`;
+            data.el.style.top = `${data.y}%`;
+            data.el.style.width = `${data.size}px`;
+            data.el.style.height = `${data.size}px`;
+        }
+
+        function attachTouchEvents(el, handle, data) {
+            let mode = null; // 'drag', 'resize-handle', 'pinch'
+            let startX = 0, startY = 0;
+            let initialX = 0, initialY = 0;
+            let initialSize = 0;
+            let initialPinchDist = 0;
+
+            // Обработка касания самого круга (перемещение или щипок двумя пальцами)
+            el.addEventListener('touchstart', (e) => {
+                if (e.target === handle) return;
+                e.preventDefault();
+                el.classList.add('active');
+
+                if (e.touches.length === 1) {
+                    mode = 'drag';
+                    startX = e.touches[0].clientX;
+                    startY = e.touches[0].clientY;
+                    initialX = data.x;
+                    initialY = data.y;
+                } else if (e.touches.length === 2) {
+                    mode = 'pinch';
+                    initialPinchDist = getDistance(e.touches[0], e.touches[1]);
+                    initialSize = data.size;
+                }
+            }, { passive: false });
+
+            // Обработка касания синей ручки изменения размера
+            handle.addEventListener('touchstart', (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                el.classList.add('active');
+                mode = 'resize-handle';
+                startX = e.touches[0].clientX;
+                startY = e.touches[0].clientY;
+initialSize = data.size;
+}, { passive: false });
+window.addEventListener('touchmove', (e) => {
+if (!mode || !el.classList.contains('active')) return;
+e.preventDefault();
+if (mode === 'drag' && e.touches.length === 1) {
+const dx = e.touches[0].clientX - startX;
+const dy = e.touches[0].clientY - startY;
+// Переводим сдвиг в проценты от экрана
+const dxPercent = (dx / window.innerWidth) * 100;
+const dyPercent = (dy / window.innerHeight) * 100;
+data.x = Math.max(0, Math.min(100, +(initialX + dxPercent).toFixed(2)));
+data.y = Math.max(0, Math.min(100, +(initialY + dyPercent).toFixed(2)));
+applyStyles(data);
+updateOutput();
+}
+else if (mode === 'resize-handle' && e.touches.length === 1) {
+// Увеличиваем/уменьшаем диаметр в зависимости от движения пальца по диагонали
+const dx = e.touches[0].clientX - startX;
+const dy = e.touches[0].clientY - startY;
+const delta = (dx + dy) * 1.2;
+data.size = Math.max(20, Math.min(400, Math.round(initialSize + delta)));
+applyStyles(data);
+updateOutput();
+}
+else if (mode === 'pinch' && e.touches.length === 2) {
+const currentDist = getDistance(e.touches[0], e.touches[1]);
+const scale = currentDist / initialPinchDist;
+data.size = Math.max(20, Math.min(400, Math.round(initialSize * scale)));
+applyStyles(data);
+updateOutput();
+}
+}, { passive: false });
+window.addEventListener('touchend', (e) => {
+if (e.touches.length === 0) {
+mode = null;
+el.classList.remove('active');
+}
+});
+}
+function getDistance(t1, t2) {
+const dx = t1.clientX - t2.clientX;
+const dy = t1.clientY - t2.clientY;
+return Math.hypot(dx, dy);
+}
+// Формирование чистого JSON для последующей жесткой фиксации
+function updateOutput() {
+const exportData = circlesData.map(c => ({
+id: c.id,
+x: c.x,
+y: c.y,
+size: c.size
+}));
+outputEl.textContent = JSON.stringify(exportData, null, 2);
+}
+// Кнопка копирования в буфер обмена iOS
+copyBtn.addEventListener('click', () => {
+const textToCopy = outputEl.textContent;
+navigator.clipboard.writeText(textToCopy).then(() => {
+const origText = copyBtn.textContent;
+copyBtn.textContent = 'Скопировано!';
+copyBtn.style.background = '#34C759';
+setTimeout(() => {
+copyBtn.textContent = origText;
+copyBtn.style.background = '#007AFF';
+}, 2000);
+}).catch(() => {
+// Фолбэк для старых версий iOS Safari
+const textarea = document.createElement('textarea');
+textarea.value = textToCopy;
+document.body.appendChild(textarea);
+textarea.select();
+document.execCommand('copy');
+document.body.removeChild(textarea);
+copyBtn.textContent = 'Скопировано!';
+});
+});
+initCircles();
+                
